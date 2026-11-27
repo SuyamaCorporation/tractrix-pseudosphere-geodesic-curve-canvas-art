@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>トラクトリックス・擬球 キャンバスアート</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background: #0a0a14; }
+  canvas { display: block; }
+  input[type=range] { accent-color: #818cf8; }
+</style>
+</head>
+<body class="bg-gray-950 text-gray-100 min-h-screen">
+<div class="max-w-5xl mx-auto p-3">
+  <h1 class="text-xl font-bold text-center mb-1 text-indigo-300">📐 トラクトリックス・擬球・測地線</h1>
+  <p class="text-center text-gray-500 text-xs mb-3">追跡曲線（トラクトリックス）を軸周りに回転させた擬球面（負定曲率曲面）の可視化</p>
+
+  <div class="flex flex-col lg:flex-row gap-3">
+    <!-- Controls -->
+    <div class="lg:w-64 space-y-3">
+      <div class="bg-gray-900 rounded-xl p-3 border border-gray-800">
+        <h2 class="text-xs font-semibold text-indigo-300 mb-3">コントロール</h2>
+        <div class="space-y-3">
+          <div>
+            <label class="text-xs text-gray-400 flex justify-between"><span>回転角度</span><span id="rotAngleVal" class="text-indigo-300">30°</span></label>
+            <input type="range" id="sliderRotAngle" min="0" max="360" step="1" value="30" class="w-full" oninput="updateVal('rotAngle',this.value,'°');redraw()" aria-label="回転角度">
+          </div>
+          <div>
+            <label class="text-xs text-gray-400 flex justify-between"><span>測地線の数</span><span id="numGeodesicsVal" class="text-indigo-300">6</span></label>
+            <input type="range" id="sliderNumGeodesics" min="1" max="12" step="1" value="6" class="w-full" oninput="updateVal('numGeodesics',this.value,'');redraw()" aria-label="測地線の数">
+          </div>
+          <div>
+            <label class="text-xs text-gray-400 flex justify-between"><span>法線ベクトル長</span><span id="normalLenVal" class="text-indigo-300">25</span></label>
+            <input type="range" id="sliderNormalLen" min="0" max="50" step="1" value="25" class="w-full" oninput="updateVal('normalLen',this.value,'');redraw()" aria-label="法線ベクトル長">
+          </div>
+        </div>
+        <div class="mt-3 space-y-2">
+          <label class="flex items-center gap-2 text-xs text-gray-400 cursor-pointer">
+            <input type="checkbox" id="showNormals" checked class="accent-indigo-500" onchange="redraw()"> 法線ベクトル表示
+          </label>
+          <label class="flex items-center gap-2 text-xs text-gray-400 cursor-pointer">
+            <input type="checkbox" id="showFormulas" checked class="accent-indigo-500" onchange="redraw()"> 数式表示
+          </label>
+          <label class="flex items-center gap-2 text-xs text-gray-400 cursor-pointer">
+            <input type="checkbox" id="animateRotation" class="accent-indigo-500" onchange="toggleAnim(this.checked)"> アニメーション
+          </label>
+        </div>
+      </div>
+
+      <div class="bg-gray-900 rounded-xl p-3 border border-gray-800">
+        <h2 class="text-xs font-semibold text-indigo-300 mb-2">カラースキーム</h2>
+        <div class="grid grid-cols-1 gap-1">
+          <button onclick="setColorScheme(0)" id="csBtn0" class="text-xs py-1 rounded bg-indigo-700">インディゴ</button>
+          <button onclick="setColorScheme(1)" id="csBtn1" class="text-xs py-1 rounded bg-gray-700">海洋</button>
+          <button onclick="setColorScheme(2)" id="csBtn2" class="text-xs py-1 rounded bg-gray-700">夕焼け</button>
+        </div>
+      </div>
+
+      <!-- Math Display -->
+      <div class="bg-gray-900 rounded-xl p-3 border border-indigo-900 text-xs">
+        <h2 class="text-xs font-semibold text-indigo-300 mb-2">数学的性質</h2>
+        <div class="space-y-1 text-gray-400 font-mono">
+          <div class="text-indigo-200 font-semibold">トラクトリックス</div>
+          <div>x = a·(sech t)</div>
+          <div>y = a·(t − tanh t)</div>
+          <div class="mt-1 text-indigo-200 font-semibold">擬球面</div>
+          <div>K = −1/a² (定曲率)</div>
+          <div class="mt-1 text-indigo-200 font-semibold">測地曲率</div>
+          <div>κg = 0 (測地線)</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Canvas -->
+    <div class="flex-1 space-y-3">
+      <!-- Tractrix 2D -->
+      <div class="bg-gray-900 rounded-xl p-2 border border-gray-800">
+        <div class="text-xs text-gray-400 mb-1 text-center">① トラクトリックス曲線（2D）</div>
+        <canvas id="tractrixCanvas" width="600" height="180" class="w-full rounded" style="max-width:600px;display:block;margin:auto;"></canvas>
+      </div>
+      <!-- Pseudosphere 3D -->
+      <div class="bg-gray-900 rounded-xl p-2 border border-gray-800">
+        <div class="text-xs text-gray-400 mb-1 text-center">② 擬球面 + 測地線（3D投影）</div>
+        <canvas id="pseudoCanvas" width="600" height="400" class="w-full rounded" style="max-width:600px;display:block;margin:auto;"></canvas>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const tCanvas = document.getElementById('tractrixCanvas');
+const tCtx = tCanvas.getContext('2d');
+const pCanvas = document.getElementById('pseudoCanvas');
+const pCtx = pCanvas.getContext('2d');
+
+let colorScheme = 0;
+let animHandle = null;
+
+const schemes = [
+  { surface: '#4338ca', wireframe: 'rgba(99,102,241,0.5)', geodesic: '#f59e0b', normal: '#10b981', bg: '#0a0a14' },
+  { surface: '#0e4d6b', wireframe: 'rgba(6,182,212,0.5)', geodesic: '#f97316', normal: '#22c55e', bg: '#020b10' },
+  { surface: '#7c2d12', wireframe: 'rgba(251,146,60,0.4)', geodesic: '#e879f9', normal: '#38bdf8', bg: '#12070a' },
+];
+
+function updateVal(id, val, suffix) {
+  document.getElementById(id + 'Val').textContent = val + suffix;
+}
+
+function setColorScheme(i) {
+  colorScheme = i;
+  [0,1,2].forEach(j => {
+    document.getElementById(`csBtn${j}`).className = 'text-xs py-1 rounded ' + (j===i ? 'bg-indigo-700' : 'bg-gray-700');
+  });
+  redraw();
+}
+
+// Tractrix parametric: x = sech(t), y = t - tanh(t)
+function tractrix(t, a=1) {
+  const st = 1/Math.cosh(t); // sech
+  return { x: a * st, y: a * (t - Math.tanh(t)) };
+}
+
+// Pseudosphere: rotate tractrix around y-axis
+// P(t, phi) = (sech(t)cos(phi), t-tanh(t), sech(t)sin(phi))
+function pseudoPoint(t, phi, a=1) {
+  const r = a / Math.cosh(t);
+  const y = a * (t - Math.tanh(t));
+  return { x: r * Math.cos(phi), y, z: r * Math.sin(phi) };
+}
+
+// Normal to pseudosphere surface
+function pseudoNormal(t, phi) {
+  // Outward normal of pseudosphere
+  const sinPhi = Math.sin(phi), cosPhi = Math.cos(phi);
+  const tanhT = Math.tanh(t), sechT = 1/Math.cosh(t);
+  // Normal components (unnormalized)
+  const nx = cosPhi * tanhT;
+  const ny = sechT;
+  const nz = sinPhi * tanhT;
+  const len = Math.sqrt(nx*nx + ny*ny + nz*nz);
+  return { x: nx/len, y: ny/len, z: nz/len };
+}
+
+// Project 3D to 2D (perspective + rotation)
+function project(px, py, pz, rotY, cx, cy, scale) {
+  // Rotate around Y axis
+  const cosR = Math.cos(rotY), sinR = Math.sin(rotY);
+  const rx = px * cosR - pz * sinR;
+  const ry = py;
+  const rz = px * sinR + pz * cosR;
+  // Simple perspective
+  const fov = 400;
+  const camZ = 3;
+  const persp = fov / (camZ + rz);
+  return {
+    sx: cx + rx * persp * scale,
+    sy: cy - ry * persp * scale,
+    depth: rz
+  };
+}
+
+function drawTractrix() {
+  const W = tCanvas.width, H = tCanvas.height;
+  const sc = schemes[colorScheme];
+  tCtx.fillStyle = '#0a0a1a';
+  tCtx.fillRect(0, 0, W, H);
+
+  const a = 1.0;
+  const scale = 60;
+  const cx = W * 0.15, cy = H * 0.5;
+
+  // Draw axes
+  tCtx.strokeStyle = 'rgba(99,102,241,0.3)'; tCtx.lineWidth = 1;
+  tCtx.setLineDash([4,4]);
+  tCtx.beginPath(); tCtx.moveTo(0, cy); tCtx.lineTo(W, cy); tCtx.stroke();
+  tCtx.beginPath(); tCtx.moveTo(cx, 0); tCtx.lineTo(cx, H); tCtx.stroke();
+  tCtx.setLineDash([]);
+
+  // Draw tractrix
+  tCtx.beginPath();
+  tCtx.strokeStyle = sc.surface;
+  tCtx.lineWidth = 2.5;
+  let first = true;
+  for (let i = 0; i <= 200; i++) {
+    const t = i * 0.03;
+    const pt = tractrix(t, a);
+    const sx = cx + pt.x * scale;
+    const sy = cy - pt.y * scale;
+    if (first) { tCtx.moveTo(sx, sy); first = false; }
+    else tCtx.lineTo(sx, sy);
+  }
+  tCtx.stroke();
+
+  // Mirror
+  tCtx.beginPath();
+  tCtx.strokeStyle = `${sc.surface}88`;
+  tCtx.lineWidth = 2;
+  first = true;
+  for (let i = 0; i <= 200; i++) {
+    const t = i * 0.03;
+    const pt = tractrix(t, a);
+    const sx = cx - pt.x * scale;
+    const sy = cy - pt.y * scale;
+    if (first) { tCtx.moveTo(sx, sy); first = false; }
+    else tCtx.lineTo(sx, sy);
+  }
+  tCtx.stroke();
+
+  // Draw some normal vectors
+  if (document.getElementById('showNormals').checked) {
+    const nLen = parseInt(document.getElementById('sliderNormalLen').value) * 0.3;
+    for (let i = 1; i < 8; i++) {
+      const t = i * 0.5;
+      const pt = tractrix(t, a);
+      const sx = cx + pt.x * scale, sy = cy - pt.y * scale;
+      // Tangent direction
+      const dt = 0.01;
+      const pt2 = tractrix(t + dt, a);
+      const tx = pt2.x - pt.x, ty = -(pt2.y - pt.y);
+      const len = Math.sqrt(tx*tx + ty*ty);
+      const nx = ty/len, ny = tx/len; // normal (perpendicular to tangent)
+      tCtx.beginPath();
+      tCtx.strokeStyle = sc.normal;
+      tCtx.lineWidth = 1.5;
+      tCtx.moveTo(sx, sy);
+      tCtx.lineTo(sx + nx * nLen, sy + ny * nLen);
+      tCtx.stroke();
+      // Arrowhead
+      tCtx.beginPath();
+      tCtx.arc(sx + nx * nLen, sy + ny * nLen, 2.5, 0, Math.PI*2);
+      tCtx.fillStyle = sc.normal;
+      tCtx.fill();
+    }
+  }
+
+  // Labels
+  if (document.getElementById('showFormulas').checked) {
+    tCtx.fillStyle = 'rgba(165,180,252,0.8)';
+    tCtx.font = '11px monospace';
+    tCtx.fillText('x = sech(t)', cx + 70, cy - 10);
+    tCtx.fillText('y = t − tanh(t)', cx + 70, cy + 10);
+    tCtx.fillText('回転軸', cx - 35, cy - H/2 + 20);
+  }
+}
+
+function drawPseudosphere() {
+  const W = pCanvas.width, H = pCanvas.height;
+  const sc = schemes[colorScheme];
+  pCtx.fillStyle = '#0a0a1a';
+  pCtx.fillRect(0, 0, W, H);
+
+  const rotY = (parseInt(document.getElementById('sliderRotAngle').value)) * Math.PI / 180;
+  const cx = W / 2, cy = H * 0.55;
+  const scale = 0.08;
+  const a = 50;
+
+  const tSteps = 30, phiSteps = 40;
+  const tMin = 0.05, tMax = 2.5;
+
+  // Draw surface wireframe
+  pCtx.lineWidth = 0.8;
+  pCtx.strokeStyle = sc.wireframe;
+
+  // t-lines (latitude rings)
+  for (let ti = 0; ti <= tSteps; ti++) {
+    const t = tMin + (ti / tSteps) * (tMax - tMin);
+    pCtx.beginPath();
+    let first = true;
+    for (let pi = 0; pi <= phiSteps; pi++) {
+      const phi = (pi / phiSteps) * 2 * Math.PI;
+      const pt = pseudoPoint(t, phi, a);
+      const { sx, sy } = project(pt.x, pt.y, pt.z, rotY, cx, cy, scale);
+      if (first) { pCtx.moveTo(sx, sy); first = false; }
+      else pCtx.lineTo(sx, sy);
+    }
+    pCtx.stroke();
+  }
+
+  // phi-lines (meridians)
+  for (let pi = 0; pi < phiSteps; pi += 4) {
+    const phi = (pi / phiSteps) * 2 * Math.PI;
+    pCtx.beginPath();
+    let first = true;
+    for (let ti = 0; ti <= tSteps; ti++) {
+      const t = tMin + (ti / tSteps) * (tMax - tMin);
+      const pt = pseudoPoint(t, phi, a);
+      const { sx, sy } = project(pt.x, pt.y, pt.z, rotY, cx, cy, scale);
+      if (first) { pCtx.moveTo(sx, sy); first = false; }
+      else pCtx.lineTo(sx, sy);
+    }
+    pCtx.stroke();
+  }
+
+  // Draw geodesics
+  const nGeo = parseInt(document.getElementById('sliderNumGeodesics').value);
+  pCtx.lineWidth = 2;
+  pCtx.strokeStyle = sc.geodesic;
+  for (let gi = 0; gi < nGeo; gi++) {
+    const phi0 = (gi / nGeo) * 2 * Math.PI;
+    // Geodesic: constant phi (meridian) is a geodesic on pseudosphere
+    pCtx.beginPath();
+    let first = true;
+    for (let ti = 0; ti <= 60; ti++) {
+      const t = tMin + (ti / 60) * (tMax - tMin);
+      const pt = pseudoPoint(t, phi0, a);
+      const { sx, sy } = project(pt.x, pt.y, pt.z, rotY, cx, cy, scale);
+      if (first) { pCtx.moveTo(sx, sy); first = false; }
+      else pCtx.lineTo(sx, sy);
+    }
+    pCtx.stroke();
+  }
+
+  // Draw normals
+  if (document.getElementById('showNormals').checked) {
+    const nLen = parseInt(document.getElementById('sliderNormalLen').value);
+    pCtx.strokeStyle = sc.normal;
+    pCtx.lineWidth = 1;
+    for (let ti = 3; ti < tSteps; ti += 6) {
+      for (let pi = 0; pi < phiSteps; pi += 8) {
+        const t = tMin + (ti / tSteps) * (tMax - tMin);
+        const phi = (pi / phiSteps) * 2 * Math.PI;
+        const pt = pseudoPoint(t, phi, a);
+        const n = pseudoNormal(t, phi);
+        const { sx: sx1, sy: sy1 } = project(pt.x, pt.y, pt.z, rotY, cx, cy, scale);
+        const { sx: sx2, sy: sy2 } = project(pt.x + n.x * nLen, pt.y + n.y * nLen, pt.z + n.z * nLen, rotY, cx, cy, scale);
+        pCtx.beginPath(); pCtx.moveTo(sx1, sy1); pCtx.lineTo(sx2, sy2); pCtx.stroke();
+      }
+    }
+  }
+
+  if (document.getElementById('showFormulas').checked) {
+    pCtx.fillStyle = 'rgba(165,180,252,0.7)';
+    pCtx.font = '10px monospace';
+    pCtx.fillText('K = −1/a² (ガウス曲率)', 10, H - 30);
+    pCtx.fillText('擬球面: 回転角 ' + document.getElementById('sliderRotAngle').value + '°', 10, H - 15);
+  }
+}
+
+function redraw() {
+  drawTractrix();
+  drawPseudosphere();
+}
+
+function toggleAnim(on) {
+  if (on) {
+    let angle = parseInt(document.getElementById('sliderRotAngle').value);
+    function step() {
+      angle = (angle + 1) % 361;
+      document.getElementById('sliderRotAngle').value = angle;
+      document.getElementById('rotAngleVal').textContent = angle + '°';
+      redraw();
+      animHandle = requestAnimationFrame(step);
+    }
+    animHandle = requestAnimationFrame(step);
+  } else {
+    cancelAnimationFrame(animHandle);
+  }
+}
+
+redraw();
+</script>
+</body>
+</html>
